@@ -232,6 +232,31 @@ class ClienteSistemas:
         dados = await self._consultar("nuvem", email, "/nuvem/papeis", params={"email": email})
         return [a for a in dados.get("atribuicoes", []) if a.get("email") == email]
 
+    async def inventario(self, email: str, times: list[str], canais: list[str]) -> list[Acesso]:
+        """Acessos que a pessoa tem hoje, só com consultas (nada muda).
+
+        Times e canais vêm da política (o GitHub e o chat só listam por time e
+        canal); a nuvem lista todas as atribuições do e-mail.
+        """
+
+        async def conta() -> list[Acesso]:
+            return [Acesso(sistema="email", recurso=email)] if await self._tem_conta(email) else []
+
+        async def github() -> list[Acesso]:
+            membro = await asyncio.gather(*(self._membro_github(t, email) for t in times))
+            return [Acesso(sistema="github", recurso=t) for t, sim in zip(times, membro) if sim]
+
+        async def chat() -> list[Acesso]:
+            membro = await asyncio.gather(*(self._membro_chat(c, email) for c in canais))
+            return [Acesso(sistema="chat", recurso=c) for c, sim in zip(canais, membro) if sim]
+
+        async def nuvem() -> list[Acesso]:
+            papeis = dict.fromkeys(a["papel"] for a in await self._atribuicoes(email))
+            return [Acesso(sistema="nuvem", recurso=p) for p in papeis]
+
+        grupos = await asyncio.gather(conta(), github(), chat(), nuvem())
+        return [acesso for grupo in grupos for acesso in grupo]
+
     # Criação
 
     async def garantir(self, email: str, acesso: Acesso) -> ResultadoAcesso:
