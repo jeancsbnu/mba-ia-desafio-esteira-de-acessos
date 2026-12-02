@@ -10,6 +10,11 @@ RAIZ = Path(__file__).resolve().parent.parent
 CAMINHO_POLITICA = RAIZ / "dados" / "politica.json"
 PASTA_VAR = RAIZ / "var"
 
+# Modelos medidos com a chave do AI Studio: os dois acertaram todos os textos do
+# avaliador. Valem quando o .env não define ESTEIRA_MODELO / ESTEIRA_MODELO_FALLBACK.
+MODELO_PADRAO = "gemini-2.5-flash"
+MODELO_RESERVA_PADRAO = "gemini-3.5-flash-lite"
+
 load_dotenv(RAIZ / ".env")
 
 
@@ -40,8 +45,8 @@ def carregar() -> Config:
     return Config(
         sistemas_url=_env("NIMBUS_SISTEMAS_URL", "http://localhost:8100").rstrip("/"),
         diretorio_url=_env("NIMBUS_DIRETORIO_URL", "http://localhost:8765/mcp"),
-        modelo=_env("ESTEIRA_MODELO"),
-        modelo_fallback=_env("ESTEIRA_MODELO_FALLBACK"),
+        modelo=_env("ESTEIRA_MODELO", MODELO_PADRAO),
+        modelo_fallback=_env("ESTEIRA_MODELO_FALLBACK", MODELO_RESERVA_PADRAO),
         host=_env("ESTEIRA_HOST", "127.0.0.1"),
         porta=int(_env("ESTEIRA_PORTA", "8000")),
         url_sessoes=_sqlite_async(PASTA_VAR / "sessoes.db"),
