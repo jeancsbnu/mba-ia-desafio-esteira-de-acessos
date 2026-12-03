@@ -36,6 +36,7 @@ from esteira.conferencia import conferir
 from esteira.config import config
 from esteira.diretorio import Diretorio
 from esteira.modelos import SISTEMAS, Acesso, PedidoExtraido, PedidoValidado, PlanoAcessos, Sistema
+from esteira.plugin import PluginTrilha
 from esteira.politica import alvos_de_revogacao, calcular_plano
 from esteira.sistemas import ClienteSistemas, ErroSistema, ResultadoAcesso
 from esteira.trilha import trilha
@@ -91,6 +92,7 @@ async def interpretar_pedido(ctx) -> dict[str, Any]:
     async with Diretorio() as diretorio:
         catalogo = await diretorio.catalogo()
     extraido = await interpretar(ctx.state["texto"], ctx.state.get("respostas", []), catalogo)
+    ctx.state["pedido_extraido"] = extraido.model_dump()
     _anotar(ctx, "pedido_extraido", extraido.model_dump())
     return extraido.model_dump()
 
@@ -288,5 +290,6 @@ def criar_app() -> App:
     return App(
         name=NOME_APP,
         root_agent=criar_workflow(),
+        plugins=[PluginTrilha()],
         resumability_config=ResumabilityConfig(is_resumable=True),
     )
