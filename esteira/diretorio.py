@@ -10,6 +10,7 @@ import json
 import logging
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -19,6 +20,8 @@ from mcp.client.streamable_http import streamable_http_client
 from esteira.config import config
 
 logger = logging.getLogger("esteira.diretorio")
+
+TEMPO_LIMITE_CONSULTA = 30  # segundos por consulta ao diretório
 
 
 class ErroDiretorio(Exception):
@@ -88,7 +91,13 @@ class Diretorio:
     async def _chamar(self, ferramenta: str, argumentos: dict[str, Any] | None = None) -> dict[str, Any]:
         if self._sessao is None:
             raise ErroDiretorio("sessão MCP não aberta; use `async with Diretorio()`")
-        resultado = await self._sessao.call_tool(ferramenta, argumentos or {})
+        try:
+            # Limite de leitura do próprio SDK: uma consulta pendurada vira erro, não espera infinita.
+            resultado = await self._sessao.call_tool(
+                ferramenta, argumentos or {}, read_timeout_seconds=timedelta(seconds=TEMPO_LIMITE_CONSULTA)
+            )
+        except Exception as erro:
+            raise ErroDiretorio(f"{ferramenta} falhou: {type(erro).__name__}: {erro}") from erro
         if resultado.isError:
             texto = " ".join(getattr(c, "text", "") for c in resultado.content)
             raise ErroDiretorio(f"{ferramenta} respondeu erro: {texto}")

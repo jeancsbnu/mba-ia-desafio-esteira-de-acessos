@@ -25,6 +25,7 @@ logger = logging.getLogger("esteira.agente")
 
 NOME_AGENTE = "leitor_de_pedidos"
 ESPERA_ANTES_DE_REPETIR = 2.0
+TEMPO_LIMITE_MODELO = 90.0  # segundos por chamada ao modelo
 
 INSTRUCAO = """\
 Você lê pedidos do RH da Nimbus, escritos em português, e devolve o pedido
@@ -100,7 +101,13 @@ async def _rodar(modelo: str, mensagem: str) -> PedidoExtraido:
     runner = InMemoryRunner(agent=criar_agente(modelo), app_name="leitor_de_pedidos")
     sessao = await runner.session_service.create_session(app_name="leitor_de_pedidos", user_id="rh")
     conteudo = types.Content(role="user", parts=[types.Part(text=mensagem)])
-    eventos = [e async for e in runner.run_async(user_id="rh", session_id=sessao.id, new_message=conteudo)]
+
+    async def coletar() -> list[Any]:
+        return [e async for e in runner.run_async(user_id="rh", session_id=sessao.id, new_message=conteudo)]
+
+    # Uma chamada pendurada não pode segurar o pedido (e a API) para sempre:
+    # o tempo esgotado conta como falha do modelo (repete e depois usa o reserva).
+    eventos = await asyncio.wait_for(coletar(), timeout=TEMPO_LIMITE_MODELO)
     texto = _texto_final(eventos)
     if not texto:
         raise ErroInterpretacao(f"{modelo} devolveu resposta vazia")

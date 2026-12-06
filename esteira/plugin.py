@@ -11,9 +11,8 @@ from typing import Any
 
 from google.adk.plugins import BasePlugin
 
+from esteira.modelos import FUNCAO_PEDIDO_DE_RESPOSTA
 from esteira.trilha import trilha
-
-FUNCAO_PEDIDO_DE_RESPOSTA = "adk_request_input"
 
 
 def _pedido_id(contexto: Any) -> str | None:

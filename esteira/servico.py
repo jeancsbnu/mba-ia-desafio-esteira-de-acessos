@@ -23,6 +23,7 @@ from google.adk.sessions import DatabaseSessionService
 from google.genai import types
 
 from esteira.config import config
+from esteira.modelos import FUNCAO_PEDIDO_DE_RESPOSTA
 from esteira.repositorio import RegistroPedido, repositorio
 from esteira.trilha import trilha
 from esteira.workflow import NOME_APP, acessos_do_estado, criar_app
@@ -30,7 +31,6 @@ from esteira.workflow import NOME_APP, acessos_do_estado, criar_app
 logger = logging.getLogger("esteira.servico")
 
 USUARIO = "rh"
-FUNCAO_PEDIDO_DE_RESPOSTA = "adk_request_input"
 CAMPOS_PEDIDO = ("tipo", "pessoa", "time", "cargo", "nivel")
 
 
