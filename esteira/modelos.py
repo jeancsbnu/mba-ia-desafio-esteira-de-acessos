@@ -1,4 +1,7 @@
-"""Modelos de dados da esteira: o pedido, o plano de acessos, a pendência e a resposta da API."""
+"""Modelos de dados da esteira: o pedido lido pelo agente, o pedido validado e o plano de acessos.
+
+O objeto de cinco campos da API é montado em `servico.resposta_do_pedido`.
+"""
 
 from typing import Any, Literal
 
@@ -6,10 +9,11 @@ from pydantic import BaseModel, Field
 
 TipoPedido = Literal["admissao", "desligamento"]
 Sistema = Literal["email", "github", "chat", "nuvem"]
-Situacao = Literal["aguardando_resposta", "concluido", "falhou"]
-TipoPendencia = Literal["dado_faltante", "aprovacao"]
 
 SISTEMAS: tuple[Sistema, ...] = ("email", "github", "chat", "nuvem")
+
+# Nome da chamada que o ADK emite quando um nó pede resposta humana (RequestInput).
+FUNCAO_PEDIDO_DE_RESPOSTA = "adk_request_input"
 
 
 class PedidoExtraido(BaseModel):
@@ -100,26 +104,3 @@ class PlanoAcessos(BaseModel):
             for a in self.acessos
             if a.sistema == sistema and (sensiveis is None or a.sensivel == sensiveis)
         ]
-
-
-class Pendencia(BaseModel):
-    id: str
-    tipo: TipoPendencia
-    mensagem: str
-    gestor: Gestor | None = None
-    acessos_sensiveis: list[str] | None = None
-
-
-class Acessos(BaseModel):
-    criados: list[str] = Field(default_factory=list)
-    revogados: list[str] = Field(default_factory=list)
-
-
-class RespostaPedido(BaseModel):
-    """O objeto de cinco campos que as rotas de pedido devolvem."""
-
-    pedido_id: str
-    situacao: Situacao
-    pendencia: Pendencia | None = None
-    pedido: dict[str, Any] | None = None
-    acessos: Acessos = Field(default_factory=Acessos)

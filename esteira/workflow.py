@@ -31,10 +31,10 @@ from google.adk.apps import App, ResumabilityConfig
 from google.adk.events import RequestInput
 from google.adk.workflow import FunctionNode, JoinNode, RetryConfig, Workflow
 
-from esteira.agente import interpretar
+from esteira.agente import ErroInterpretacao, interpretar
 from esteira.conferencia import conferir
 from esteira.config import config
-from esteira.diretorio import Diretorio
+from esteira.diretorio import Diretorio, ErroDiretorio
 from esteira.modelos import SISTEMAS, Acesso, PedidoExtraido, PedidoValidado, PlanoAcessos, Sistema
 from esteira.plugin import PluginTrilha
 from esteira.politica import alvos_de_revogacao, calcular_plano
@@ -46,6 +46,13 @@ NOME_APP = "esteira"
 # O cliente já repete cada chamada até 8 vezes; esta é a rede de segurança do nó
 # inteiro (seguro porque todo nó de sistema reconcilia antes de escrever).
 REPETICAO_NO = RetryConfig(max_attempts=3, initial_delay=2.0, max_delay=10.0, exceptions=[ErroSistema])
+
+# Leitura e conferência não têm efeito nos sistemas, então repetir é sempre seguro.
+# Cobre sobrecarga passageira do modelo (depois do principal e do reserva) e do diretório MCP.
+REPETICAO_LEITURA = RetryConfig(
+    max_attempts=2, initial_delay=5.0, max_delay=10.0, exceptions=[ErroInterpretacao, ErroDiretorio]
+)
+REPETICAO_DIRETORIO = RetryConfig(max_attempts=3, initial_delay=2.0, max_delay=10.0, exceptions=[ErroDiretorio])
 
 
 # Utilidades
@@ -100,8 +107,10 @@ async def interpretar_pedido(ctx) -> dict[str, Any]:
 async def conferir_pedido(ctx, node_input: dict[str, Any]) -> dict[str, Any]:
     """Confere no diretório (MCP) e decide a rota: perguntar ao RH, admitir ou desligar."""
     extraido = PedidoExtraido.model_validate(node_input)
+    # Só o que o RH escreveu (pedido + respostas), sem as perguntas, que listam os itens válidos.
+    fonte = "\n".join([ctx.state["texto"], *(r["resposta"] for r in ctx.state.get("respostas", []))])
     async with Diretorio() as diretorio:
-        conferencia = await conferir(extraido, diretorio)
+        conferencia = await conferir(extraido, diretorio, fonte)
 
     if not conferencia.ok:
         pendencia = {"pendencia_id": _novo_id_pendencia(), "mensagem": conferencia.mensagem}
@@ -156,6 +165,9 @@ def _no_provisionar(sistema: Sistema) -> FunctionNode:
         acessos = plano.do_sistema(sistema, sensiveis=False)
         async with _cliente(ctx) as cliente:
             resultados = await cliente.provisionar(plano.email, acessos)
+        # Todos os acessos do plano, inclusive os `ja_existia`: admitir quem já tem acesso está
+        # fora do escopo, então `ja_existia` só aparece quando este nó é repetido depois de criar
+        # parte dos acessos na tentativa anterior, e esses também foram criados por este pedido.
         ctx.state[f"criados_{sistema}"] = [a.identificador for a in acessos]
         _anotar(ctx, "acessos_criados", {"sistema": sistema, "resultados": _resumo(resultados)})
         return _resumo(resultados)
@@ -257,6 +269,9 @@ async def concluir(ctx, node_input: Any) -> dict[str, Any]:
 
 
 def criar_workflow() -> Workflow:
+    interpretar_no = FunctionNode(func=interpretar_pedido, name="interpretar_pedido", retry_config=REPETICAO_LEITURA)
+    conferir_no = FunctionNode(func=conferir_pedido, name="conferir_pedido", retry_config=REPETICAO_DIRETORIO)
+    inventario_no = FunctionNode(func=planejar_desligamento, name="planejar_desligamento", retry_config=REPETICAO_NO)
     provisionar = [_no_provisionar(s) for s in SISTEMAS]
     revogar = [_no_revogar(s) for s in SISTEMAS]
     sensiveis = FunctionNode(func=provisionar_sensiveis, name="provisionar_sensiveis", retry_config=REPETICAO_NO)
@@ -266,20 +281,20 @@ def criar_workflow() -> Workflow:
     return Workflow(
         name="esteira_de_acessos",
         edges=[
-            ("START", receber, interpretar_pedido, conferir_pedido),
-            (conferir_pedido, {
+            ("START", receber, interpretar_no, conferir_no),
+            (conferir_no, {
                 "perguntar": perguntar_rh,
                 "admissao": planejar_admissao,
-                "desligamento": planejar_desligamento,
+                "desligamento": inventario_no,
             }),
-            (perguntar_rh, registrar_resposta, interpretar_pedido),
+            (perguntar_rh, registrar_resposta, interpretar_no),
             # Admissão: quatro sistemas + aprovação em paralelo, depois a junção.
             (planejar_admissao, (*provisionar, aprovacao_gestor)),
             (aprovacao_gestor, sensiveis),
             *[(no, juncao_admissao) for no in (*provisionar, sensiveis)],
             (juncao_admissao, concluir),
             # Desligamento: quatro revogações em paralelo, depois a junção.
-            (planejar_desligamento, tuple(revogar)),
+            (inventario_no, tuple(revogar)),
             *[(no, juncao_desligamento) for no in revogar],
             (juncao_desligamento, concluir),
         ],

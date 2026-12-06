@@ -73,10 +73,6 @@ class ResultadoAcesso:
     def identificador(self) -> str:
         return f"{self.sistema}:{self.recurso}"
 
-    @property
-    def mudou(self) -> bool:
-        return self.resultado in ("criado", "removido")
-
 
 class _Temporaria(Exception):
     """Erro que vale repetir: 5xx, tempo esgotado ou conexão recusada."""
@@ -379,9 +375,9 @@ class ClienteSistemas:
 
         return list(await asyncio.gather(*(revogar_canal(c) for c in canais)))
 
-    async def revogar_nuvem(self, email: str, papeis: list[str] | None = None) -> list[ResultadoAcesso]:
-        """Remove as atribuições da pessoa; sem `papeis`, remove todas as que ela tiver."""
-        alvo = papeis if papeis is not None else list(dict.fromkeys(a["papel"] for a in await self._atribuicoes(email)))
+    async def revogar_nuvem(self, email: str) -> list[ResultadoAcesso]:
+        """Remove todas as atribuições de papel que a pessoa tiver na nuvem."""
+        alvo = list(dict.fromkeys(a["papel"] for a in await self._atribuicoes(email)))
 
         async def revogar_papel(papel: str) -> ResultadoAcesso:
             async def ids() -> list[str]:
