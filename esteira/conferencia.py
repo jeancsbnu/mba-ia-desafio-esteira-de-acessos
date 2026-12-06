@@ -4,13 +4,16 @@ O agente só lê o texto. Quem decide se time, cargo, nível e pessoa existem é
 este módulo, consultando o servidor MCP. Qualquer dado ausente ou inexistente
 vira uma pergunta ao RH, e nada segue adiante (nada é criado) até a resposta.
 Não há "mais parecido": um valor só é aceito se casar com um item do diretório
-ignorando maiúsculas, acentos e o gênero da palavra ("engenheira" = "engenheiro").
+ignorando maiúsculas, acentos e o gênero da palavra ("engenheira" = "engenheiro",
+"engenheiro(a)" = "engenheiro").
 
 Além de existir no diretório, cada valor precisa estar **citado no que o RH
 escreveu** (o pedido e as respostas). Assim, se o modelo devolver um time,
 cargo, nível ou pessoa que não veio do texto (por exemplo, trocar "Jurídico"
 por um time que existe, ou trocar cargo e nível), o código pergunta ao RH em
-vez de aceitar o chute.
+vez de aceitar o chute. As abreviações de nível de RH ("Jr.", "Pl.", "Sr.")
+contam como citação do nível, menos quando estão coladas ao nome da pessoa
+("Sr. Paulo Lima", "Paulo Lima Jr."), onde são tratamento ou parte do nome.
 """
 
 import re
@@ -22,6 +25,10 @@ from esteira.identidade import email_corporativo, sem_acentos
 from esteira.modelos import Gestor, PedidoExtraido, PedidoValidado
 
 _PREFIXO_TIME = re.compile(r"^(o\s+)?(time|equipe|squad)\s+((de|do|da)\s+)?", re.IGNORECASE)
+# Marca de gênero neutra colada à palavra: "engenheiro(a)", "pleno(a)", "engenheiro/a".
+_MARCA_GENERO = re.compile(r"(?<=[^\W\d_])(\((?:a|o|as|os)\)|/(?:a|o)\b)", re.IGNORECASE)
+# Abreviações de nível comuns em pedidos de RH: "Dev Jr.", "Analista Pl.", "Engenheira Sr.".
+ABREVIACOES_NIVEL = {"jr": "junior", "pl": "pleno", "sr": "senior"}
 
 
 @dataclass
@@ -40,8 +47,12 @@ class Conferencia:
         return " ".join(self.perguntas)
 
 
+def _normalizar(texto: str) -> str:
+    return sem_acentos(_MARCA_GENERO.sub("", texto)).casefold()
+
+
 def _palavras(texto: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", sem_acentos(texto).casefold())
+    return re.findall(r"[a-z0-9]+", _normalizar(texto))
 
 
 def _mesma_palavra(a: str, b: str) -> bool:
@@ -65,7 +76,7 @@ def casar(valor: str, opcoes: list[tuple[str, str]]) -> str | None:
 
 def _tokens(texto: str) -> list[tuple[str, bool]]:
     """Palavras do texto, cada uma com a marca de abreviada (seguida de ponto, como "eng.")."""
-    return [(m.group(1), bool(m.group(2))) for m in re.finditer(r"([a-z0-9]+)(\.?)", sem_acentos(texto).casefold())]
+    return [(m.group(1), bool(m.group(2))) for m in re.finditer(r"([a-z0-9]+)(\.?)", _normalizar(texto))]
 
 
 def _palavra_citada(esperada: str, palavra: str, abreviada: bool) -> bool:
@@ -84,6 +95,28 @@ def citado(id_: str, nome: str, fonte: str) -> bool:
             if all(_palavra_citada(esperada, *tokens[inicio + k]) for k, esperada in enumerate(candidato)):
                 return True
     return False
+
+
+def nivel_abreviado(nivel: str, pessoa: str, fonte: str) -> bool:
+    """O nível aparece abreviado no texto do RH ("Jr.", "Pl.", "Sr."), fora do nome da pessoa.
+
+    Colada ao nome, a abreviação é tratamento ou sufixo ("Sr. Paulo Lima",
+    "Paulo Lima Jr.") e não diz nada sobre o nível.
+    """
+    abreviacoes = {abrev for abrev, completo in ABREVIACOES_NIVEL.items() if completo == nivel}
+    palavras = [palavra for palavra, _ in _tokens(fonte)]
+    nome = {palavra for palavra in _palavras(pessoa) if len(palavra) > 2}
+    for i, palavra in enumerate(palavras):
+        vizinhas = set(palavras[max(i - 1, 0):i] + palavras[i + 1:i + 2])
+        if palavra in abreviacoes and not vizinhas & nome:
+            return True
+    return False
+
+
+def _expandir_nivel(valor: str) -> str:
+    """Troca "Sr." por "senior" (e "Jr.", "Pl."), caso o modelo devolva o nível como o RH escreveu."""
+    palavras = _palavras(valor)
+    return ABREVIACOES_NIVEL.get(palavras[0], valor) if len(palavras) == 1 else valor
 
 
 def pessoa_citada(pessoa: str, fonte: str) -> bool:
@@ -184,10 +217,10 @@ async def _conferir_admissao(extraido: PedidoExtraido, pessoa: str, diretorio: D
     nivel = None
     pergunta_nivel = f"Qual é o nível de {pessoa} ({_lista(niveis)})?"
     if extraido.nivel:
-        encontrado_nivel = casar(extraido.nivel, [(n, n) for n in niveis])
+        encontrado_nivel = casar(_expandir_nivel(extraido.nivel), [(n, n) for n in niveis])
         if encontrado_nivel is None:
             pergunta_nivel = f"O nível \"{extraido.nivel}\" não existe. {pergunta_nivel}"
-        elif citado(encontrado_nivel, encontrado_nivel, fonte):
+        elif citado(encontrado_nivel, encontrado_nivel, fonte) or nivel_abreviado(encontrado_nivel, pessoa, fonte):
             nivel = encontrado_nivel
     if nivel is None:
         perguntas.append(pergunta_nivel)
