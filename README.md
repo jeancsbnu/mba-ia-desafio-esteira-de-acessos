@@ -30,7 +30,7 @@ RH ──HTTP──► esteira/api.py (FastAPI, :8000)
                └─ esteira/trilha.py       trilha de auditoria (var/esteira.db)  ◄── esteira/plugin.py
 ```
 
-O código da solução fica todo no pacote `esteira/` e não importa nada de `nimbus/`, que é o mundo externo. `dados/`, `nimbus/` e `testes/` estão idênticos ao repositório base.
+O código da solução fica todo no pacote `esteira/` e não importa nada de `nimbus/`, que é o mundo externo. `scripts/` tem só o teste rápido de ponta a ponta (veja [Teste rápido de ponta a ponta](#teste-rápido-de-ponta-a-ponta)). `dados/`, `nimbus/` e `testes/` estão idênticos ao repositório base.
 
 ### O grafo do workflow
 
@@ -59,7 +59,7 @@ flowchart TD
 |---|---|---|
 | `receber` | Guarda o texto do RH no estado da sessão e abre a trilha. | O estado da sessão persiste no SQLite, então todo o resto lê dele mesmo depois de um reinício. |
 | `interpretar_pedido` | **Único nó com modelo.** Busca no MCP os times, cargos e níveis e chama o agente com o texto e as respostas anteriores do RH. Devolve `PedidoExtraido`. | O modelo faz só o que não dá para fazer de forma determinística: ler português livre. A saída é um schema fechado, sem nenhum campo de acesso. |
-| `conferir_pedido` | Confere tudo o que o agente leu no diretório, pelo MCP: time, cargo, nível e, no desligamento, se a pessoa existe e está ativa. Confere também que pessoa, time, cargo e nível **estão escritos** no pedido ou nas respostas do RH. Calcula o e-mail pela regra 3. Escolhe a rota `perguntar`, `admissao` ou `desligamento`. | Erro do modelo vira pergunta ao RH, nunca acesso errado. Só aceita valor que existe no diretório: ignora maiúsculas, acentos, gênero ("engenheira" = "engenheiro") e abreviação com ponto ("eng."), mas **nunca** escolhe o item mais parecido. Se o modelo trocar "Jurídico" por um time que existe, trocar cargo e nível ou completar um nome que o RH não escreveu, o valor não aparece no texto e vira pergunta. |
+| `conferir_pedido` | Confere tudo o que o agente leu no diretório, pelo MCP: time, cargo, nível e, no desligamento, se a pessoa existe e está ativa. Confere também que pessoa, time, cargo e nível **estão escritos** no pedido ou nas respostas do RH. Calcula o e-mail pela regra 3. Escolhe a rota `perguntar`, `admissao` ou `desligamento`. | Erro do modelo vira pergunta ao RH, nunca acesso errado. Só aceita valor que existe no diretório: ignora maiúsculas, acentos, gênero ("engenheira" = "engenheiro", "engenheiro(a)") e abreviação com ponto ("eng."), e aceita as abreviações de nível "Jr.", "Pl." e "Sr." (menos coladas ao nome, como em "Sr. Paulo Lima"), mas **nunca** escolhe o item mais parecido. Se o modelo trocar "Jurídico" por um time que existe, trocar cargo e nível ou completar um nome que o RH não escreveu, o valor não aparece no texto e vira pergunta. |
 | `perguntar_rh` | Emite `RequestInput` com a pergunta e um `interrupt_id` novo. A resposta do RH vira a saída do nó. | O ADK pausa o workflow e a API devolve `aguardando_resposta`. Como a rota `perguntar` acontece antes de `planejar_*`, nada é criado antes da resposta. |
 | `registrar_resposta` | Guarda pergunta e resposta e volta para `interpretar_pedido`. | O laço continua até o pedido estar completo e válido. Foi assim que "É do time Jurídico" virou nova pergunta. |
 | `planejar_admissao` | Calcula o plano de acessos com `politica.calcular_plano` e separa os sensíveis. | Garantia 1: quem decide o acesso é código. |
@@ -143,7 +143,7 @@ for campo, sistema in CAMPOS.items():
 **Por que não depende do modelo:**
 - O plano é a soma dos blocos `todos` + `por_time[time]` + `por_nivel[nivel]` de `dados/politica.json`, e os sensíveis vêm do bloco `sensiveis`.
 - O único nó com modelo, `interpretar_pedido`, devolve [`PedidoExtraido`](esteira/modelos.py#L19), que só tem `tipo`, `pessoa`, `time`, `cargo` e `nivel`. Não existe campo onde o modelo possa escolher, acrescentar ou remover acesso.
-- Time e nível só chegam a `calcular_plano` depois de [`conferir`](esteira/conferencia.py#L103) confirmar no diretório (MCP) que existem **e** [`citado`](esteira/conferencia.py#L75) confirmar que o RH os escreveu. Se o modelo trocar o time ou o nível por outro que existe, o plano não é calculado: o pedido volta com uma pergunta.
+- Time e nível só chegam a `calcular_plano` depois de [`conferir`](esteira/conferencia.py#L136) confirmar no diretório (MCP) que existem **e** [`citado`](esteira/conferencia.py#L86) confirmar que o RH os escreveu. Se o modelo trocar o time ou o nível por outro que existe, o plano não é calculado: o pedido volta com uma pergunta.
 - `esteira/` não importa nada de `nimbus/`; a política é lida do arquivo e aplicada por código próprio.
 
 ### Garantia 2: nada sensível sem o gestor
@@ -309,6 +309,22 @@ No PowerShell, use `curl.exe` (o `curl` do PowerShell é outro comando) ou `Invo
 Para recomeçar do zero:
 - **sistemas:** `POST /admin/reset`;
 - **pedidos e sessões:** pare a API e apague `var/esteira.db*` e `var/sessoes.db`.
+
+### Teste rápido de ponta a ponta
+
+[`scripts/teste_rapido.py`](scripts/teste_rapido.py) roda o roteiro do avaliador (P1 a P11) pela API e confere cada passo de três jeitos: pela resposta da API, pelo estado dos sistemas simulados e pelo `nimbus.verificar`. Com os três serviços no ar:
+
+```bash
+uv run python scripts/teste_rapido.py parte1   # P1 a P7: para com o Tiago esperando a aprovação
+# pare a API (Ctrl+C) e suba de novo
+uv run python scripts/teste_rapido.py parte2   # P7 a P11: aprova o Tiago depois do reinício e segue
+```
+
+- **Antes e depois:** o teste zera os sistemas simulados no começo e tira as falhas injetadas no fim. Os pedidos antigos no `var/esteira.db` não atrapalham uma nova rodada.
+- **Sem reinício:** `tudo` roda as duas partes seguidas, mas assim não prova a retomada.
+- **Tempo:** leva alguns minutos, porque cada pedido passa pelo modelo.
+- **Resultado:** cada conferência sai com `OK` ou `FALHA`. O script termina com 0 se tudo passou, 1 se alguma conferência falhou e 2 se algum serviço está fora do ar.
+- **Outra porta:** o endereço da API vem do `ESTEIRA_HOST`/`ESTEIRA_PORTA` do `.env`. Para outro endereço, use `--api http://localhost:8001`.
 
 ### Se o Windows bloquear os comandos
 
