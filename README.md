@@ -90,7 +90,11 @@ flowchart TD
 
 ### API, persistência e retomada
 
-- **[`esteira/api.py`](esteira/api.py):** as quatro rotas do contrato. Toda chamada só volta quando o pedido conclui, falha ou pausa esperando resposta humana.
+- **[`esteira/api.py`](esteira/api.py):** as quatro rotas do contrato. Toda chamada só volta quando o pedido conclui, falha ou pausa esperando resposta humana. Todas as respostas são JSON, inclusive os erros:
+  - `404` para pedido inexistente;
+  - `409` para pendência que não está em aberto;
+  - `422` para corpo ou resposta fora do formato;
+  - `500` com `{"erro": ...}` para um erro inesperado fora do workflow, como o banco local travado. Um erro dentro do workflow não chega à API: o pedido termina como `falhou`.
 - **[`esteira/servico.py`](esteira/servico.py):** roda o workflow pelo `Runner` com `DatabaseSessionService` (`var/sessoes.db`) e decide a situação **pela sessão persistida**:
   - um `adk_request_input` sem resposta → `aguardando_resposta`;
   - `resultado` no estado → `concluido`;
