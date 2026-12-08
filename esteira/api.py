@@ -8,6 +8,11 @@
 As rotas com `{pedido_id}` respondem 404 quando o pedido não existe. As três
 rotas de pedido devolvem o mesmo objeto de cinco campos. Uma chamada só volta
 quando o pedido conclui, falha ou para esperando uma resposta humana.
+
+Todas as respostas são JSON, inclusive os erros: 404, 409 e 422 trazem
+`{"erro": ...}`, e um erro inesperado fora do workflow (o banco local travado,
+por exemplo) vira 500 com `{"erro": ...}` em vez da página de texto padrão. Erro
+dentro do workflow não chega aqui: o serviço marca o pedido como `falhou`.
 """
 
 import logging
@@ -68,6 +73,13 @@ async def pendencia_inexistente(_: Request, erro: PendenciaInexistente) -> JSONR
 @app.exception_handler(RespostaInvalida)
 async def resposta_invalida(_: Request, erro: RespostaInvalida) -> JSONResponse:
     return JSONResponse(status_code=422, content={"erro": str(erro)})
+
+
+@app.exception_handler(Exception)
+async def erro_inesperado(_: Request, erro: Exception) -> JSONResponse:
+    # O Starlette devolve esta resposta e depois relança a exceção, então o
+    # traceback continua no log do servidor; aqui só garantimos o JSON.
+    return JSONResponse(status_code=500, content={"erro": f"erro interno na esteira ({type(erro).__name__}); veja o log da API"})
 
 
 @app.post("/pedidos", status_code=201, tags=["pedidos"])
